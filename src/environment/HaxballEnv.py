@@ -84,17 +84,42 @@ class HaxEnv():
             if self.render_mode == "human":
                 self.haxrenderer.render(text)
 
+        blue_obs = [self.get_observation('blue', i) for i in range(3)]
+        red_obs = [self.get_observation('red', i) for i in range(3)]
+
+        blue_rewards = [0, 0, 0]
+
         if self.haxphysics.bodies['ball'].position[0] < self.goal_offset:
+            blue_rewards = [-1, -1, -1]
             self.red_score += 1
-            return 0, 1, True, False, {}  # Red scores
+            return blue_obs, red_obs, blue_rewards, True, False, {}  # Red scores
         elif self.haxphysics.bodies['ball'].position[0] > self.game_width - self.goal_offset:
+            blue_rewards = [1, 1, 1]
             self.blue_score += 1
-            return 1, 0, True, False, {}  # Blue scores
+            return blue_obs, red_obs, blue_rewards, True, False, {}  # Blue scores
         else:
             self.current_game_len += 1
             if self.current_game_len >= self.max_game_len:
-                return 0, 0, False, True, {}  # Game over Timeout
-            return 0, 0, False, False, {}  # No score yet
+                return blue_obs, red_obs, blue_rewards, False, True, {}  # Game over Timeout
+            return blue_obs, red_obs, blue_rewards, False, False, {}  # No score yet
 
-    def get_observation(self):
-        return 0
+    def normalize_by_width(self, value):
+        return value / self.game_width
+
+    def normalize_by_height(self, value):
+        return value / self.game_height
+
+    def get_observation(self, team_name=None, player_index=None):
+        player_body = self.haxphysics.bodies[team_name][player_index][0] if team_name and player_index is not None else None
+        ball_body = self.haxphysics.bodies['ball']
+        if player_body is None or ball_body is None:
+            return None  # Return None if player or ball body is not found
+
+        observation = [
+            self.normalize_by_width(ball_body.position[0]) - self.normalize_by_width(player_body.position[0]),
+            self.normalize_by_height(ball_body.position[1]) - self.normalize_by_height(player_body.position[1]),
+            self.normalize_by_width(ball_body.velocity[0]),
+            self.normalize_by_height(ball_body.velocity[1]),
+        ]
+        
+        return observation
