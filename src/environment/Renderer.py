@@ -1,4 +1,3 @@
-from PIL.ImageChops import screen
 import pygame as pg
 import pygame.freetype
 
@@ -23,15 +22,19 @@ class HaxRenderer():
             pg.draw.line(self.screen, (255, 255, 255), wall[0], wall[1], 5)
 
         # Draw Players
-        for team, bodies in self.haxphysics.bodies.items():
-            if team != 'ball':
-                color = (0, 0, 255) if team == 'blue' else (255, 0, 0)
-                for body, _ in bodies:
-                    pg.draw.circle(self.screen, color, (int(body.position[0]), int(body.position[1])), self.haxphysics.haxenv.player_radius)
-
-                kicked_players = [body for body, kicked in bodies if kicked]
-                for body in kicked_players:
-                    pg.draw.circle(self.screen, (255, 255, 0), (int(body.position[0]), int(body.position[1])), self.haxphysics.haxenv.player_radius, 2)
+        for team in ('blue', 'red'):
+            bodies = self.haxphysics.bodies.get(team, [])
+            color = (0, 0, 255) if team == 'blue' else (255, 0, 0)
+            for slot in bodies:
+                if slot is None:
+                    continue
+                body, kicked, active = slot
+                if not active:
+                    continue
+                pos = (int(body.position[0]), int(body.position[1]))
+                pg.draw.circle(self.screen, color, pos, self.haxphysics.haxenv.player_radius)
+                if kicked:
+                    pg.draw.circle(self.screen, (255, 255, 0), pos, self.haxphysics.haxenv.player_radius, 2)
 
         # Draw Ball
         for body in [self.haxphysics.bodies['ball']]:
