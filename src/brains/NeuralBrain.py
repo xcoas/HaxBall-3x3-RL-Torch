@@ -2,16 +2,21 @@ import torch.nn as nn
 import torch
 
 class HaxBrain(nn.Module):
-    def __init__(self, input_size, hidden_size, output_size):
+    def __init__(self, input_size, hidden_size, output_size, bound_movement: bool = True):
         super(HaxBrain, self).__init__()
         self.fc1 = nn.Linear(input_size, hidden_size)
         self.tanh = nn.Tanh()
         self.fc2 = nn.Linear(hidden_size, output_size)
+        self.bound_movement = bound_movement
 
     def forward(self, x):
         out = self.fc1(x)
         out = self.tanh(out)
         out = self.fc2(out)
+        if self.bound_movement:
+            move = torch.tanh(out[..., :2])
+            kick = out[..., 2:]
+            return torch.cat([move, kick], dim=-1)
         return out
 
 class NeuralBrain:
@@ -32,10 +37,10 @@ class NeuralBrain:
             self.model = HaxBrain(input_size=38, hidden_size=128, output_size=3)
 
         if critic_path:
-            self.critic = HaxBrain(input_size=38, hidden_size=128, output_size=1)
+            self.critic = HaxBrain(input_size=38, hidden_size=128, output_size=1, bound_movement=False)
             self.critic.load_state_dict(torch.load(critic_path, map_location="cpu"))
         else:
-            self.critic = HaxBrain(input_size=38, hidden_size=128, output_size=1)
+            self.critic = HaxBrain(input_size=38, hidden_size=128, output_size=1, bound_movement=False)
 
     def update_epsilon(self):
         self.epsilon = max(self.min_epsilon, self.epsilon * self.epsilon_decay)

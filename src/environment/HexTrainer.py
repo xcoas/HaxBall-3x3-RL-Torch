@@ -128,7 +128,6 @@ class HexTrainer:
         self._validate_epsilon(epsilons)
         env_actions = [(0.0, 0.0, 0.0) for _ in range(6)]
         stored_actions = [(0.0, 0.0, 0.0) for _ in range(6)]
-        std = [max(epsilon, 1e-4) for epsilon in epsilons]
 
         for team_name, player_index in self.config.game_all_positions:
             i, model = self.model_by_slot.get((team_name, player_index), (None, None))
@@ -164,26 +163,29 @@ class HexTrainer:
             with torch.no_grad():
                 output = net(state)
                 mean = output[..., :2]
+                eps = epsilons[i] if i < len(epsilons) else epsilons[-1]
+                std = max(eps, 1e-4)
                 kick_probability = torch.sigmoid(output[..., 2])
                 kick_probability = (
-                    (1.0 - epsilons[i]) * kick_probability + epsilons[i] * 0.5
+                    (1.0 - eps) * kick_probability + eps * 0.5
                 ).clamp(1e-6, 1.0 - 1e-6)
 
-                u = Normal(mean, std[i]).sample()
-                a = torch.tanh(u)
+                a = Normal(mean, std).sample().clamp(-1.0, 1.0)
                 kick = Bernoulli(probs=kick_probability).sample()
 
             action_index = player_index if team_name == "blue" else player_index + 3
             kick_val = float(kick[0].cpu())
             sign = -1.0 if team_name == "red" else 1.0
+            ax_val = float(a[0, 0].cpu())
+            ay_val = float(a[0, 1].cpu())
             env_actions[action_index] = (
-                sign * float(a[0, 0].cpu()),
-                float(a[0, 1].cpu()),
+                sign * ax_val,
+                ay_val,
                 kick_val,
             )
             stored_actions[action_index] = (
-                float(u[0, 0].cpu()),
-                float(u[0, 1].cpu()),
+                ax_val,
+                ay_val,
                 kick_val,
             )
 
@@ -239,13 +241,8 @@ class HexTrainer:
         std = max(float(epsilon), 1e-4)
         output = self._network(model)(states)
         mean = output[..., :2]
-
-        u = actions[..., :2]
-        a = torch.tanh(u)
-        log_prob_u = Normal(mean, std).log_prob(u)
-        movement_log_prob = (
-            log_prob_u - torch.log(1.0 - a.pow(2) + 1e-6)
-        ).sum(dim=-1)
+        a = actions[..., :2].clamp(-1.0, 1.0)
+        movement_log_prob = Normal(mean, std).log_prob(a).sum(dim=-1)
 
         kick_probability = torch.sigmoid(output[..., 2])
         kick_probability = (
@@ -273,8 +270,8 @@ class HexTrainer:
         if not 0.0 <= gamma <= 1.0:
             raise ValueError("gamma must be between 0 and 1")
 
-        goals = self.env.blue_score - self.prev_blue
-        own_goals = self.env.red_score - self.prev_red
+        blue_delta = self.env.blue_score - self.prev_blue
+        red_delta = self.env.red_score - self.prev_red
         self.prev_blue, self.prev_red = self.env.blue_score, self.env.red_score
 
         for team_name, player_index in self.config.trainable_slots:
@@ -372,10 +369,13 @@ class HexTrainer:
             mean_policy_loss = sum(policy_losses) / len(policy_losses) if policy_losses else 0.0
             mean_critic_loss = sum(critic_losses) / len(critic_losses) if critic_losses else 0.0
 
+            team_goals = blue_delta if team_name == "blue" else red_delta
+            team_conceded = red_delta if team_name == "blue" else blue_delta
+
             print(
                 f"{team_name} player {player_index}: "
-                f"goals={goals if team_name == 'blue' else own_goals}, "
-                f"own_goals={own_goals if team_name == 'blue' else goals}, "
+                f"goals={team_goals}, "
+                f"conceded={team_conceded}, "
                 f"mean_distance={dist:.0f}px, "
                 f"reward_sum={sum(buffer['reward']):.3f}, "
                 f"policy_loss={mean_policy_loss:.6f}, "
@@ -401,6 +401,19 @@ class HexTrainer:
                 critic_path = target_dir / f"{prefix}_critic_{slot_id}.pt"
                 torch.save(critic.state_dict(), critic_path)
                 print(f"Saved critic {i} to {critic_path}")
+
+    def train_epoch(self, epsilons, gamma=0.99):
+        if self.last_blue_obs is None or self.last_red_obs is None:
+            self.reset_episode()
+
+        for _ in range(self.steps_to_update):
+            actions = self._select_actions(self.last_blue_obs, self.last_red_obs, epsilons)
+            _, _, _, terminated, truncated, _ = self.play_game(actions)
+            done = bool(terminated or truncated)
+            if done:
+                self.reset_episode()
+
+        self.update_models(gamma=gamma, epsilons=epsilons)
 
     def train(self, epochs, epsilons=None, gamma=0.99, phase=1):
         if epsilons is None:

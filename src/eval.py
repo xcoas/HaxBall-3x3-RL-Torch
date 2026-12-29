@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import pygame as pg
+import torch
 
 from brains.NeuralBrain import NeuralBrain
 from environment.HaxballEnv import HaxEnv
@@ -260,15 +261,19 @@ def build_brains(opts: EvalOptions, config: HaxTrainConfig, env: HaxEnv, ckpt_di
     return opponent_brains + neural_brains
 
 
-def build_slot_actions(brains: List) -> List[Tuple[float, float, int]]:
-    """Map brain actions onto the fixed 6-slot layout: blue 0..2, red 0..2."""
+def build_slot_actions(
+    brains: List,
+    raw_out: Optional[Dict[Tuple[str, int], Tuple[float, float]]] = None,
+) -> List[Tuple[float, float, int]]:
     slot_map: Dict[Tuple[str, int], Tuple[float, float, int]] = {}
     for brain in brains:
         team = getattr(brain, "team_name", "blue")
         idx = int(getattr(brain, "bot_body_index", 0))
         ax, ay, kick = brain.move(deadzone=0.0, noise=0.0)
 
-        # Flip horizontal action for red so a blue-trained policy moves forward.
+        if raw_out is not None:
+            raw_out[(team, idx)] = (float(ax), float(ay))
+
         if team == "red":
             ax = -ax
 
@@ -279,6 +284,14 @@ def build_slot_actions(brains: List) -> List[Tuple[float, float, int]]:
         ("red", 0), ("red", 1), ("red", 2),
     ]
     return [slot_map.get(slot, (0.0, 0.0, 0)) for slot in ordered_slots]
+
+
+def get_neural_policy_module(brain: NeuralBrain) -> Optional[torch.nn.Module]:
+    for attr in ("actor", "policy", "net", "model", "network"):
+        mod = getattr(brain, attr, None)
+        if isinstance(mod, torch.nn.Module):
+            return mod
+    return None
 
 
 def run_eval_loop(env: HaxEnv, brains: List, config: HaxTrainConfig) -> None:
@@ -293,29 +306,22 @@ def run_eval_loop(env: HaxEnv, brains: List, config: HaxTrainConfig) -> None:
             if event.type == pg.QUIT:
                 running = False
 
-        actions = build_slot_actions(brains)
+        raw_actions: Dict[Tuple[str, int], Tuple[float, float]] = {}
+        actions = build_slot_actions(brains, raw_out=raw_actions)
 
-        if debug_step < 25:
-            physics = env.haxphysics
-            ball_body = physics.bodies.get("ball")
-            neural = next((b for b in brains if isinstance(b, NeuralBrain)), None)
-            if neural is not None:
-                team = getattr(neural, "team_name", "blue")
-                idx = int(getattr(neural, "bot_body_index", 0))
-                slot = physics.bodies.get(team, [None] * 3)[idx]
-                slot_idx = idx if team == "blue" else 3 + idx
-                act = actions[slot_idx] if slot_idx < len(actions) else None
-                if slot is not None and ball_body is not None:
-                    p_body = slot[0]
-                    dx = ball_body.position.x - p_body.position.x
-                    dy = ball_body.position.y - p_body.position.y
-                    print(
-                        f"[DBG {debug_step:02d}] {team}:{idx} "
-                        f"pos=({p_body.position.x:.1f},{p_body.position.y:.1f}) "
-                        f"ball=({ball_body.position.x:.1f},{ball_body.position.y:.1f}) "
-                        f"delta_ball=({dx:.1f},{dy:.1f}) act={act}"
-                    )
-            debug_step += 1
+        neural = next((b for b in brains if isinstance(b, NeuralBrain)), None)
+        if neural is not None:
+            team = getattr(neural, "team_name", "blue")
+            idx = int(getattr(neural, "bot_body_index", 0))
+            if (team, idx) in raw_actions:
+                ax, ay = raw_actions[(team, idx)]
+                sat_mean = 0.5 * (abs(ax) + abs(ay))
+                sat_hi = max(abs(ax), abs(ay))
+                print(
+                    f"[step {debug_step}] {team}[{idx}] action_sat_mean={sat_mean:.3f} "
+                    f"max={sat_hi:.3f} (ax={ax:.2f}, ay={ay:.2f})"
+                )
+        debug_step += 1
 
         _, _, _, terminated, truncated, _ = env.step(actions)
         if terminated or truncated:

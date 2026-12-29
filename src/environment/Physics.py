@@ -17,9 +17,9 @@ class HaxPhysics():
         self.move_scale = 100.0
 
         self.ball_stuck_ticks = 0
-        self.ball_stuck_threshold = 150
-        self.ball_stuck_speed_limit = 20.0
-        self.ball_corner_margin = self.haxenv.ball_radius + 10
+        self.ball_stuck_threshold = 90
+        self.ball_stuck_speed_limit = 18.0
+        self.ball_corner_margin = self.haxenv.ball_radius + 30
         self.ball_unstuck_this_step = False
 
         self.init_physics()
@@ -243,15 +243,21 @@ class HaxPhysics():
 
     def _is_ball_in_corner(self):
         ball_x, ball_y = self.bodies['ball'].position
-        if (ball_x < self.haxenv.goal_offset + self.ball_corner_margin and
-            (ball_y < self.haxenv.goal_offset + self.ball_corner_margin or
-             ball_y > self.haxenv.game_height - self.haxenv.goal_offset - self.ball_corner_margin)):
-            return True
-        if (ball_x > self.haxenv.game_width - self.haxenv.goal_offset - self.ball_corner_margin and
-            (ball_y < self.haxenv.goal_offset + self.ball_corner_margin or
-             ball_y > self.haxenv.game_height - self.haxenv.goal_offset - self.ball_corner_margin)):
-            return True
-        return False
+        in_left_corner = (
+            ball_x < self.haxenv.goal_offset + self.ball_corner_margin
+            and (
+                ball_y < self.ball_corner_margin
+                or ball_y > self.haxenv.game_height - self.ball_corner_margin
+            )
+        )
+        in_right_corner = (
+            ball_x > self.haxenv.game_width - self.haxenv.goal_offset - self.ball_corner_margin
+            and (
+                ball_y < self.ball_corner_margin
+                or ball_y > self.haxenv.game_height - self.ball_corner_margin
+            )
+        )
+        return in_left_corner or in_right_corner
 
     def _handle_stuck_ball(self):
         ball = self.bodies['ball']
